@@ -1,0 +1,7 @@
+# NCAA Division I men's basketball analytics, 2026–27
+
+Download season totals from a permitted source such as https://fathomytics.com/ncaab/stats?season=ncaab-2026 (select Totals and export CSV). Rename columns to match data/players.csv; MIN must be total minutes, not minutes per game. Add verified season-specific conference names and position if absent. Include one row per player/team; resolve transfers before comparing players. Leave missing values blank. Verify conference aliases and source coverage. Record source URL, date and game scope in this README before publishing. Do not redistribute data without permission.
+
+Run `pip install -r requirements.txt` then `python model.py`. Preview with `python -m http.server 8000 --directory docs`. Publish via GitHub Pages, main branch /docs.
+
+Eligibility: 8 games, 150 minutes, 15 MPG; scoring also 50 FGA and 10 FTA. Complete category data required. Percentiles calculated among eligible imported players; filters preserve national dataset rank. Weights: scoring TS 45%, eFG 25%, PTS40 20%, FT 10%; defense STL40 45%, BLK40 45%, PF40 reversed 10%; playmaking AST/(TOV+1) 40%, AST40 35%, estimated TOV% reversed 25%; rebounding OREB40 40%, DREB40 40%, REB40 20%. These are box-score proxies, not validated predictions. No competition, pace or position adjustment. Unknown conference labels must be checked manually. Power 5 is a project-defined basketball grouping (ACC, Big Ten, Big 12, SEC, Big East). No real data bundled.

@@ -1,2 +1,483 @@
-<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>College Basketball Analytics 2026–27</title><style>body{font:16px system-ui;margin:0;background:#f1f5f9;color:#142039}header{background:#142039;color:white;padding:30px}main{padding:24px}button,input,select{padding:10px;margin:4px;border:1px solid #aab4c4;border-radius:6px}button{cursor:pointer}button.active{background:#142039;color:white}table{border-collapse:collapse;width:100%;background:white;white-space:nowrap}td,th{padding:12px;text-align:left;border-bottom:1px solid #ddd}th{background:#142039;color:white}.Power{background:#e0edff}.Non{background:#ffedd5}.Unknown{background:#e5e7eb}.wrap{overflow:auto}.bar{height:7px;background:#2563eb}.Non .bar{background:#c56a12}.Unknown .bar{background:#64748b}</style><header><h1>College Basketball Analytics</h1><p>2026–27 NCAA Division I men's basketball · Liam Myers</p></header><main><nav id="tabs"></nav><p><span class="Power">■ Power 5</span>　<span class="Non">■ Non-Power 5</span>　<span class="Unknown">■ Unknown</span></p><input id="q" placeholder="Search player or team"><select id="group"><option>All</option><option>Power 5</option><option>Non-Power 5</option><option>Unknown</option></select><p id="status"></p><div class="wrap"><table><thead id="head"></thead><tbody id="body"></tbody></table></div><p id="method"></p><p>Scores are relative to eligible players in the imported dataset, not adjusted for opposition or position. Power 5 means ACC, Big Ten, Big 12, SEC and Big East.</p></main><script>
-const cats={scoring:['Scoring Efficiency','TS','PTS40','FT'],defense:['Defensive Ability','STL40','BLK40'],playmaking:['Playmaking & Decision Making','AST_TO','AST40','TOV40'],rebounding:['Rebounding','REB40']};let data=[],cat='scoring';const el=id=>document.getElementById(id);function cell(row,val,tag='td'){let c=document.createElement(tag);c.textContent=val??'—';row.append(c);return c}function render(){let [title,...metrics]=cats[cat],s=cat+'_score',r=cat+'_rank';document.querySelectorAll('button').forEach(b=>b.classList.toggle('active',b.dataset.cat===cat));el('status').textContent=data.length?`${data.filter(p=>p[s]!=null).length} of ${data.length} imported players ranked`:'No season data imported yet. Follow README instructions.';el('head').replaceChildren();let h=el('head').insertRow();['Rank','Player','Team','Conference','Position','GP','MPG',...metrics,'Score'].forEach(v=>cell(h,v,'th'));el('body').replaceChildren();data.filter(p=>(el('group').value==='All'||p.group===el('group').value)&&`${p.player} ${p.team}`.toLowerCase().includes(el('q').value.toLowerCase())).sort((a,b)=>(a[r]??Infinity)-(b[r]??Infinity)).forEach(p=>{let row=el('body').insertRow();row.className=p.group.split('-')[0].split(' ')[0];[p[r]??'Unranked',p.player,p.team,p.conference,p.position,p.GP,p.MPG,...metrics.map(k=>p[k])].forEach(v=>cell(row,typeof v==='number'?+v.toFixed(2):v));let c=cell(row,p[s]);if(p[s]!=null){let b=document.createElement('div');b.className='bar';b.style.width=p[s]+'%';c.append(b)}});el('method').textContent='Weights: scoring TS 60%, PTS/40 30%, FT 10%; defense steals and blocks per 40 equally; playmaking AST/TO 45%, AST/40 35%, TOV/40 (reversed) 20%; rebounding REB/40 100%. Duplicate records excluded; shooting attempt counts unavailable.'}Object.entries(cats).forEach(([k,v])=>{let b=document.createElement('button');b.textContent=v[0];b.dataset.cat=k;b.onclick=()=>{cat=k;render()};el('tabs').append(b)});el('q').oninput=render;el('group').onchange=render;fetch('rankings.json').then(r=>{if(!r.ok)throw Error();return r.json()}).then(d=>{data=d;render()}).catch(()=>{render();el('status').textContent='Run model.py to generate rankings.json.'});</script></html>
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>College Basketball Analytics 2026–27</title>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+
+<style>
+body{font:16px system-ui;margin:0;background:#f1f5f9;color:#142039}
+header{background:#142039;color:white;padding:30px}
+main{padding:24px}
+button,input,select,textarea{padding:10px;margin:4px;border:1px solid #aab4c4;border-radius:6px;font:inherit}
+button{cursor:pointer}
+button:disabled{opacity:.5;cursor:default}
+button.active,.primary{background:#142039;color:white}
+table{border-collapse:collapse;width:100%;background:white;white-space:nowrap}
+td,th{padding:12px;text-align:left;border-bottom:1px solid #ddd}
+th{background:#142039;color:white}
+.Power{background:#e0edff}
+.Non{background:#ffedd5}
+.Unknown{background:#e5e7eb}
+.wrap{overflow:auto}
+.bar{height:7px;background:#2563eb}
+.Non .bar{background:#c56a12}
+.Unknown .bar{background:#64748b}
+.player-link{color:#174ea6;background:none;border:none;padding:0;margin:0;font-weight:600;text-decoration:underline}
+.panel{background:white;padding:24px;border-radius:12px;margin:16px 0}
+textarea{width:100%;min-height:250px;box-sizing:border-box;resize:vertical;margin:0}
+.report-text{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.7}
+dialog{border:0;border-radius:12px;width:min(760px,90vw);max-height:85vh;overflow:auto;padding:25px;box-sizing:border-box}
+dialog::backdrop{background:rgba(15,23,42,.65)}
+.close{float:right}
+.stats{display:flex;flex-wrap:wrap;gap:12px;margin:20px 0}
+.stat{background:#f1f5f9;padding:14px;border-radius:8px;min-width:90px}
+.stat strong{display:block;font-size:22px}
+[hidden]{display:none!important}
+#auth-status,#report-status{font-size:14px}
+</style>
+</head>
+
+<body>
+<header>
+<h1>College Basketball Analytics</h1>
+<p>2026–27 NCAA Division I men's basketball · Liam Myers</p>
+<button id="login-toggle">Admin Login</button>
+<button id="logout" hidden>Log Out</button>
+<span id="admin-label" hidden>Administrator</span>
+</header>
+
+<main>
+
+<section id="login-panel" class="panel" hidden>
+<h2>Administrator Login</h2>
+<form id="login-form">
+<input id="email" type="email" placeholder="Email" required>
+<input id="password" type="password" placeholder="Password" required>
+<button class="primary" type="submit">Log In</button>
+</form>
+</section>
+<p id="auth-status" role="status"></p>
+
+<nav id="tabs"></nav>
+
+<p>
+<span class="Power">■ Power 5</span>　
+<span class="Non">■ Non-Power 5</span>　
+<span class="Unknown">■ Unknown</span>
+</p>
+
+<input id="q" placeholder="Search player or team">
+
+<select id="group">
+<option>All</option>
+<option>Power 5</option>
+<option>Non-Power 5</option>
+<option>Unknown</option>
+</select>
+
+<p id="status"></p>
+
+<div class="wrap">
+<table>
+<thead id="head"></thead>
+<tbody id="body"></tbody>
+</table>
+</div>
+
+<p id="method"></p>
+<p>Scores are relative to eligible players in the imported dataset, not adjusted for opposition or position. Power 5 means ACC, Big Ten, Big 12, SEC and Big East.</p>
+</main>
+
+<dialog id="player-dialog">
+<button class="close" id="close-profile">Close ×</button>
+
+<h2 id="player-name"></h2>
+<p id="player-info"></p>
+<div class="stats" id="player-stats"></div>
+
+<hr>
+
+<h2>Scouting Report</h2>
+<p>By Liam Myers</p>
+
+<div id="published-report" class="report-text"></div>
+
+<section id="report-editor" hidden>
+<h3>Write or Edit Scouting Report</h3>
+<textarea id="report-input" placeholder="Write your scouting analysis here..."></textarea>
+<p>
+<button id="publish-report" class="primary">Publish Report</button>
+<button id="delete-report">Delete Report</button>
+</p>
+</section>
+
+<p id="report-status" role="status"></p>
+</dialog>
+
+<script>
+const SUPABASE_URL =
+'https://fvolubxiuaqajehzmja.supabase.co';
+
+const SUPABASE_KEY =
+'sb_publishable_urO86BrBeqmG-KrgYmqnvg_VA2fLvcW';
+
+const ADMIN_ID =
+'65ec1c62-93df-41e2-a8f0-ea5d3210d667';
+
+const db = window.supabase
+  ? window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY)
+  : null;
+
+const cats = {
+scoring:['Scoring Efficiency','TS','PTS40','FT'],
+defense:['Defensive Ability','STL40','BLK40'],
+playmaking:['Playmaking & Decision Making','AST_TO','AST40','TOV40'],
+rebounding:['Rebounding','REB40']
+};
+
+let data=[];
+let cat='scoring';
+let currentPlayer=null;
+let currentUser=null;
+let reportReady=false;
+let busy=false;
+let requestId=0;
+
+const el=id=>document.getElementById(id);
+
+function isAdmin(){
+return currentUser?.id===ADMIN_ID;
+}
+
+function playerId(p){
+return JSON.stringify([
+String(p.player).trim().toLowerCase(),
+String(p.team).trim().toLowerCase()
+]);
+}
+
+function format(v){
+return typeof v==='number'?+v.toFixed(2):v??'—';
+}
+
+function cell(row,val,tag='td'){
+let c=document.createElement(tag);
+c.textContent=format(val);
+row.append(c);
+return c;
+}
+
+function render(){
+let [title,...metrics]=cats[cat];
+let s=cat+'_score';
+let r=cat+'_rank';
+
+document.querySelectorAll('#tabs button').forEach(b=>
+b.classList.toggle('active',b.dataset.cat===cat));
+
+el('status').textContent=data.length
+?`${data.filter(p=>p[s]!=null).length} of ${data.length} imported players ranked`
+:'No season data imported yet.';
+
+el('head').replaceChildren();
+
+let h=el('head').insertRow();
+
+['Rank','Player','Team','Conference','Position','GP','MPG',...metrics,'Score']
+.forEach(v=>cell(h,v,'th'));
+
+el('body').replaceChildren();
+
+data.filter(p=>
+(el('group').value==='All'||p.group===el('group').value)
+&&`${p.player} ${p.team}`.toLowerCase()
+.includes(el('q').value.toLowerCase())
+)
+.sort((a,b)=>(a[r]??Infinity)-(b[r]??Infinity))
+.forEach(p=>{
+let row=el('body').insertRow();
+
+row.className=String(p.group||'Unknown').split('-')[0].split(' ')[0];
+
+cell(row,p[r]??'Unranked');
+
+let nameCell=cell(row,'');
+let link=document.createElement('button');
+
+link.className='player-link';
+link.textContent=p.player;
+link.onclick=()=>openPlayer(p);
+
+nameCell.append(link);
+
+[p.team,p.conference,p.position,p.GP,p.MPG,...metrics.map(k=>p[k])]
+.forEach(v=>cell(row,v));
+
+let c=cell(row,p[s]);
+
+if(p[s]!=null){
+let b=document.createElement('div');
+b.className='bar';
+b.style.width=Math.max(0,Math.min(100,p[s]))+'%';
+c.append(b);
+}
+});
+
+el('method').textContent=
+'Weights: scoring TS 60%, PTS/40 30%, FT 10%; defense steals and blocks per 40 equally; playmaking AST/TO 45%, AST/40 35%, TOV/40 (reversed) 20%; rebounding REB/40 100%. Duplicate records excluded; shooting attempt counts unavailable.';
+}
+
+Object.entries(cats).forEach(([k,v])=>{
+let b=document.createElement('button');
+b.textContent=v[0];
+b.dataset.cat=k;
+b.onclick=()=>{cat=k;render()};
+el('tabs').append(b);
+});
+
+el('q').oninput=render;
+el('group').onchange=render;
+
+function updateEditor(){
+el('report-editor').hidden=!isAdmin();
+el('publish-report').disabled=!reportReady||busy||!isAdmin();
+el('delete-report').disabled=!reportReady||busy||!isAdmin();
+el('report-input').disabled=!reportReady||busy||!isAdmin();
+}
+
+function updateAuth(user){
+currentUser=user;
+el('login-toggle').hidden=!!user;
+el('logout').hidden=!user;
+el('admin-label').hidden=!isAdmin();
+if(user)el('login-panel').hidden=true;
+if(!isAdmin())el('report-input').value='';
+updateEditor();
+}
+
+el('login-toggle').onclick=()=>{
+el('login-panel').hidden=!el('login-panel').hidden;
+};
+
+el('login-form').onsubmit=async e=>{
+e.preventDefault();
+if(!db)return;
+
+el('auth-status').textContent='Logging in...';
+
+try{
+const {data,error}=await db.auth.signInWithPassword({
+email:el('email').value.trim(),
+password:el('password').value
+});
+
+if(error)throw error;
+
+if(data.user.id!==ADMIN_ID){
+await db.auth.signOut();
+throw Error('This account is not the administrator.');
+}
+
+el('password').value='';
+updateAuth(data.user);
+el('auth-status').textContent='Administrator logged in.';
+}catch(error){
+el('auth-status').textContent=error.message;
+}
+};
+
+el('logout').onclick=async()=>{
+const {error}=await db.auth.signOut();
+if(error){
+el('auth-status').textContent=error.message;
+return;
+}
+updateAuth(null);
+el('auth-status').textContent='Logged out.';
+};
+
+if(db){
+db.auth.onAuthStateChange((event,session)=>{
+updateAuth(session?.user??null);
+});
+
+db.auth.getSession().then(({data,error})=>{
+if(error)el('auth-status').textContent=error.message;
+else updateAuth(data.session?.user??null);
+});
+}else{
+el('auth-status').textContent='Scouting database connection unavailable.';
+}
+
+async function openPlayer(p){
+currentPlayer=p;
+el('player-name').textContent=p.player;
+el('player-info').textContent=
+`${p.team} · ${p.conference??'—'} · ${p.position??'—'}`;
+
+el('player-stats').replaceChildren();
+
+const stats=[
+['Scoring',p.scoring_score],
+['Defense',p.defense_score],
+['Playmaking',p.playmaking_score],
+['Rebounding',p.rebounding_score],
+['Games',p.GP],
+['Minutes',p.MPG]
+];
+
+stats.forEach(([label,value])=>{
+let box=document.createElement('div');
+box.className='stat';
+let strong=document.createElement('strong');
+strong.textContent=format(value);
+box.append(strong,document.createTextNode(label));
+el('player-stats').append(box);
+});
+
+if(!el('player-dialog').open)
+el('player-dialog').showModal();
+
+await loadReport();
+}
+
+el('close-profile').onclick=()=>{
+el('player-dialog').close();
+};
+
+el('player-dialog').addEventListener('close',()=>{
+requestId++;
+currentPlayer=null;
+reportReady=false;
+updateEditor();
+});
+
+async function loadReport(){
+const id=++requestId;
+const key=playerId(currentPlayer);
+
+reportReady=false;
+el('report-input').value='';
+el('published-report').textContent='Loading scouting report...';
+el('report-status').textContent='';
+updateEditor();
+
+try{
+if(!db)throw Error('Database unavailable.');
+
+const {data,error}=await db
+.from('scouting_reports')
+.select('report,updated_at')
+.eq('player_id',key)
+.maybeSingle();
+
+if(id!==requestId)return;
+if(error)throw error;
+
+el('published-report').textContent=
+data?.report||'No scouting report has been published for this player yet.';
+
+if(isAdmin())el('report-input').value=data?.report||'';
+
+reportReady=true;
+}catch(error){
+if(id!==requestId)return;
+el('published-report').textContent='Unable to load scouting report.';
+el('report-status').textContent=error.message;
+}
+
+updateEditor();
+}
+
+el('publish-report').onclick=async()=>{
+if(!isAdmin()||!currentPlayer||!reportReady||busy)return;
+
+const key=playerId(currentPlayer);
+const id=requestId;
+const report=el('report-input').value.trim();
+
+if(!report){
+el('report-status').textContent='Please write a report first.';
+return;
+}
+
+busy=true;
+updateEditor();
+el('report-status').textContent='Publishing...';
+
+try{
+const {error}=await db
+.from('scouting_reports')
+.upsert({
+player_id:key,
+report:report,
+updated_at:new Date().toISOString()
+},{onConflict:'player_id'})
+.select('player_id')
+.single();
+
+if(error)throw error;
+
+if(id===requestId){
+el('published-report').textContent=report;
+el('report-status').textContent='Report published successfully!';
+}
+}catch(error){
+if(id===requestId)
+el('report-status').textContent='Publishing failed: '+error.message;
+}finally{
+busy=false;
+updateEditor();
+}
+};
+
+el('delete-report').onclick=async()=>{
+if(!isAdmin()||!currentPlayer||!reportReady||busy)return;
+if(!confirm('Permanently delete this scouting report?'))return;
+
+const key=playerId(currentPlayer);
+const id=requestId;
+
+busy=true;
+updateEditor();
+
+try{
+const {error}=await db
+.from('scouting_reports')
+.delete()
+.eq('player_id',key)
+.select('player_id')
+.single();
+
+if(error)throw error;
+
+if(id===requestId){
+el('report-input').value='';
+el('published-report').textContent='No scouting report has been published for this player yet.';
+el('report-status').textContent='Report deleted.';
+}
+}catch(error){
+if(id===requestId)
+el('report-status').textContent='Delete failed: '+error.message;
+}finally{
+busy=false;
+updateEditor();
+}
+};
+
+fetch('rankings.json')
+.then(r=>{
+if(!r.ok)throw Error();
+return r.json();
+})
+.then(d=>{data=d;render()})
+.catch(()=>{
+render();
+el('status').textContent='Run model.py to generate rankings.json.';
+});
+</script>
+</body>
+</html>

@@ -1,36 +1,24 @@
 import pandas as pd
 import numpy as np
 from pathlib import Path
-from datetime import date
 ROOT=Path(__file__).resolve().parent
-p=pd.read_csv(ROOT/'data/players.csv')
-required='player team conference position GP MIN PTS FGM FGA 3PM FTM FTA OREB DREB AST STL BLK TOV PF'.split()
-missing=set(required)-set(p.columns)
-if missing: raise ValueError(f'Missing columns: {missing}')
-for c in required[4:]: p[c]=pd.to_numeric(p[c],errors='coerce').where(lambda x:x>=0)
-if p.duplicated(['player','team']).any(): raise ValueError('Duplicate player/team rows')
-def div(a,b): return a/b.where(b>0)
-p['MPG']=div(p.MIN,p.GP)
-p['TS']=100*div(p.PTS,2*(p.FGA+.44*p.FTA))
-p['eFG']=100*div(p.FGM+.5*p['3PM'],p.FGA)
-p['FT']=100*div(p.FTM,p.FTA)
-for c in ['PTS','STL','BLK','PF','AST','TOV','OREB','DREB']: p[c+'40']=40*div(p[c],p.MIN)
-p['AST_TO']=div(p.AST,p.TOV+1)
-p['TOVpct']=100*div(p.TOV,p.FGA+.44*p.FTA+p.TOV)
-p['REB40']=p.OREB40+p.DREB40
-major={'acc','atlantic coast','atlantic coast conference','big ten','big ten conference','big 10','b10','big 12','big 12 conference','b12','sec','southeastern','southeastern conference','big east','big east conference','be'}
-p['group']=p.conference.map(lambda x:'Unknown' if pd.isna(x) or not str(x).strip() else ('Power 5' if str(x).strip().lower() in major else 'Non-Power 5'))
-base=(p.GP>=8)&(p.MIN>=150)&(p.MPG>=15)
-weights={'scoring':{'TS':.45,'eFG':.25,'PTS40':.2,'FT':.1},'defense':{'STL40':.45,'BLK40':.45,'PF40':.1},'playmaking':{'AST_TO':.4,'AST40':.35,'TOVpct':.25},'rebounding':{'OREB40':.4,'DREB40':.4,'REB40':.2}}
+p=pd.read_csv(ROOT/'data/players.csv').rename(columns={'Player':'player','Team':'team','Pos':'position','MIN':'MPG','TS%':'TS','FG%':'FG','FT%':'FT'})
+# Ambiguous duplicate player/team records: retain for audit but do not rank.
+p['duplicate']=p.duplicated(['player','team'],keep=False)
+confs={'ACC':'BC CAL CLEM DUKE FSU GT LOU MIA NCSU ND PITT SMU STAN SYR UNC UVA VT WAKE','Big Ten':'ILL IND IU IOWA MD MICH MSU MINN NEB NU OSU ORE PSU PUR RUTG UCLA USC WASH WIS','Big 12':'ARIZ ASU BAY BYU CIN COLO HOU ISU KU KSU OKST TCU TTU UCF UTAH WVU','SEC':'ALA ARK AUB FLA UGA UK LSU MISS MSST MIZ OU SC TENN TEX TAM VAN','Big East':'BTLR CONN CREI DEP GTWN MARQ PROV HALL SJU VILL XAV'}
+lookup={t:c for c,ts in confs.items() for t in ts.split()}
+p['conference']=p.team.map(lookup).fillna('Other conference')
+p['group']=np.where(p.team.isin(lookup),'Power 5','Non-Power 5')
+for c in ['PTS','STL','BLK','AST','TOV','REB']: p[c+'40']=40*p[c]/p.MPG.where(p.MPG>0)
+p['AST_TO']=p.AST*p.GP/(p.TOV*p.GP+1)
+base=(p.GP>=8)&(p.MPG>=15)&(p.GP*p.MPG>=150)&~p.duplicate
+weights={'scoring':{'TS':.60,'PTS40':.30,'FT':.10},'defense':{'STL40':.5,'BLK40':.5},'playmaking':{'AST_TO':.45,'AST40':.35,'TOV40':.20},'rebounding':{'REB40':1.}}
 for cat,w in weights.items():
-    valid=base&p[list(w)].notna().all(axis=1)
-    if cat=='scoring': valid &= (p.FGA>=50)&(p.FTA>=10)
-    score=pd.Series(np.nan,index=p.index)
-    n=valid.sum()
-    if n>=2:
-        score.loc[valid]=0.
-        for k,v in w.items(): score.loc[valid]+=v*100*(p.loc[valid,k].rank(ascending=k not in ['PF40','TOVpct'])-1)/(n-1)
-    p[cat+'_score']=score
-    p[cat+'_rank']=score.rank(ascending=False,method='min')
+ valid=base&p[list(w)].notna().all(axis=1); n=valid.sum(); score=pd.Series(np.nan,index=p.index)
+ if n>=2:
+  score.loc[valid]=0.
+  for k,v in w.items(): score.loc[valid]+=v*100*(p.loc[valid,k].rank(ascending=k!='TOV40')-1)/(n-1)
+ p[cat+'_score']=score; p[cat+'_rank']=score.rank(ascending=False,method='min')
+(ROOT/'docs').mkdir(exist_ok=True)
 p.round(3).to_json(ROOT/'docs/rankings.json',orient='records')
-print('Rows:',len(p),'Ranked:',{k:int(p[k+'_score'].notna().sum()) for k in weights})
+print('Rows:',len(p),'Ranked:',{k:int(p[k+'_score'].notna().sum()) for k in weights});print(p.groupby('group').team.nunique())
